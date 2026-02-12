@@ -1,0 +1,16 @@
+version: "3.8"
+
+services:
+  client:
+    build: .
+    environment:
+      - SERVER_URL=${SERVER_URL:-http://host.docker.internal:8000}
+      - INVITE_CODE=${INVITE_CODE:-}
+      - NAS_URL=${NAS_URL:-}
+      - SUBDOMAIN=${SUBDOMAIN:-}
+    volumes:
+      - client_data:/data
+    restart: unless-stopped
+
+volumes:
+  client_data:
