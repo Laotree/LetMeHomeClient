@@ -1,6 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# ─── Colors ──────────────────────────────────────────
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+CYAN='\033[0;36m'
+BOLD='\033[1m'
+NC='\033[0m'
+
+info()  { echo -e "${BLUE}[INFO]${NC} $*"; }
+ok()    { echo -e "${GREEN}[OK]${NC} $*"; }
+warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
+err()   { echo -e "${RED}[ERROR]${NC} $*"; }
+
+banner() {
+    echo ""
+    echo -e "${GREEN}════════════════════════════════════════════════════${NC}"
+    echo -e "${GREEN}  LetMeHome Tunnel 启动成功!${NC}"
+    echo -e "${GREEN}════════════════════════════════════════════════════${NC}"
+    echo ""
+    echo -e "  ${BOLD}公网访问地址:${NC}  ${CYAN}${PUBLIC_URL}${NC}"
+    echo -e "  ${BOLD}客户端 ID:${NC}    ${CLIENT_ID}"
+    echo -e "  ${BOLD}本地 NAS:${NC}     ${NAS_URL:-N/A}"
+    echo ""
+    echo -e "${GREEN}════════════════════════════════════════════════════${NC}"
+    echo ""
+}
+
 # ─── Required environment variables ─────────────────
 : "${SERVER_URL:?SERVER_URL is required}"
 INVITE_CODE="${INVITE_CODE:-}"
@@ -14,28 +42,26 @@ OS_TYPE="linux"
 ARCH=$(dpkg --print-architecture)  # amd64 / arm64
 HOSTNAME_VAL=$(hostname 2>/dev/null || echo "unknown")
 
-echo "[INFO] System: ${OS_TYPE}/${ARCH}, hostname: ${HOSTNAME_VAL}"
+info "System: ${OS_TYPE}/${ARCH}, hostname: ${HOSTNAME_VAL}"
 
 # ─── Check for saved tunnel config ──────────────────
 if [ -f "${TUNNEL_CONFIG}" ]; then
-    echo "[INFO] Found saved tunnel config, skipping registration"
+    info "Found saved tunnel config, skipping registration"
     CLIENT_ID=$(jq -r '.client_id' "${TUNNEL_CONFIG}")
     RUN_COMMAND=$(jq -r '.run_command' "${TUNNEL_CONFIG}")
     PUBLIC_URL=$(jq -r '.public_url' "${TUNNEL_CONFIG}")
-    echo "[INFO] Client ID: ${CLIENT_ID}"
-    echo "[INFO] Public URL: ${PUBLIC_URL}"
 else
     # ─── Validate registration-only env vars ─────────
     if [ -z "${INVITE_CODE}" ]; then
-        echo "[ERROR] No saved tunnel config and INVITE_CODE is not set. Cannot register."
+        err "No saved tunnel config and INVITE_CODE is not set. Cannot register."
         exit 1
     fi
     if [ -z "${NAS_URL}" ]; then
-        echo "[ERROR] No saved tunnel config and NAS_URL is not set. Cannot register."
+        err "No saved tunnel config and NAS_URL is not set. Cannot register."
         exit 1
     fi
 
-    echo "[INFO] Registering with server at ${SERVER_URL}..."
+    info "Registering with server at ${SERVER_URL}..."
 
     # ─── Build registration payload ──────────────────
     PAYLOAD=$(jq -n \
@@ -66,19 +92,16 @@ else
 
     if [ "${HTTP_CODE}" != "200" ]; then
         DETAIL=$(echo "${BODY}" | jq -r '.detail // "unknown error"' 2>/dev/null || echo "${BODY}")
-        echo "[ERROR] Registration failed (HTTP ${HTTP_CODE}): ${DETAIL}"
+        err "Registration failed (HTTP ${HTTP_CODE}): ${DETAIL}"
         exit 1
     fi
 
-    echo "[OK] Registration successful!"
+    ok "Registration successful!"
 
     # ─── Parse response ──────────────────────────────
     CLIENT_ID=$(echo "${BODY}" | jq -r '.client_id')
     RUN_COMMAND=$(echo "${BODY}" | jq -r '.run_command')
     PUBLIC_URL=$(echo "${BODY}" | jq -r '.public_url')
-
-    echo "[INFO] Client ID: ${CLIENT_ID}"
-    echo "[INFO] Public URL: ${PUBLIC_URL}"
 
     # ─── Save tunnel config ──────────────────────────
     mkdir -p "$(dirname "${TUNNEL_CONFIG}")"
@@ -88,20 +111,23 @@ else
         --arg url "${PUBLIC_URL}" \
         '{ client_id: $cid, run_command: $cmd, public_url: $url }' \
         > "${TUNNEL_CONFIG}"
-    echo "[INFO] Saving tunnel config to ${TUNNEL_CONFIG}"
+    info "Tunnel config saved to ${TUNNEL_CONFIG}"
 fi
+
+# ─── Display startup banner ─────────────────────────
+banner
 
 # ─── Graceful shutdown handler ───────────────────────
 cleanup() {
-    echo "[INFO] Shutting down, notifying server..."
+    warn "Shutting down, notifying server..."
     curl -sSL -X POST "${SERVER_URL}/api/clients/${CLIENT_ID}/stop" >/dev/null 2>&1 || true
-    echo "[INFO] Server notified. Exiting."
+    info "Server notified. Exiting."
     exit 0
 }
 trap cleanup SIGTERM SIGINT
 
 # ─── Run cloudflared in the foreground ───────────────
-echo "[INFO] Starting cloudflared tunnel..."
+info "Starting cloudflared tunnel..."
 # The run_command from the server is e.g.:
 #   cloudflared tunnel --no-autoupdate run --token <TOKEN>
 # Execute it directly (foreground) so Docker can manage the process.
@@ -111,8 +137,8 @@ wait ${CHILD_PID}
 EXIT_CODE=$?
 
 if [ ${EXIT_CODE} -ne 0 ]; then
-    echo "[ERROR] cloudflared exited with code ${EXIT_CODE}."
-    echo "[ERROR] Tunnel config may be invalid. Try removing the volume and re-registering,"
-    echo "[ERROR] or contact the administrator."
+    err "cloudflared exited with code ${EXIT_CODE}."
+    err "Tunnel config may be invalid. Try removing the volume and re-registering,"
+    err "or contact the administrator."
     exit ${EXIT_CODE}
 fi
